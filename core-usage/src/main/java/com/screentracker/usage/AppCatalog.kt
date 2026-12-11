@@ -29,10 +29,12 @@ class AppCatalog(private val context: Context, private val db: ScreenTrackerData
             .map { it.activityInfo.applicationInfo }
             .distinctBy { it.packageName }
             .map { info ->
+                // Preinstalled apps like Chrome or YouTube carry FLAG_SYSTEM, but anything with a
+                // launcher icon is something the user opens, so it is never hidden as "system".
                 AppEntity(
                     packageName = info.packageName,
                     label = info.loadLabel(pm).toString(),
-                    isSystem = info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                    isSystem = false,
                 )
             }
             .sortedBy { it.label.lowercase() }
@@ -41,24 +43,34 @@ class AppCatalog(private val context: Context, private val db: ScreenTrackerData
     /** Packages excluded on first run: this app, home screen launchers and the system UI. */
     fun defaultExclusions(): Set<String> {
         val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val launchers = pm.queryIntentActivities(home, 0).map { it.activityInfo.packageName }
+        // Settings registers a fallback HOME activity (priority -1000) used only during boot;
+        // it is not a launcher and must not be excluded.
+        val launchers = pm.queryIntentActivities(home, 0)
+            .filter { it.priority >= 0 }
+            .map { it.activityInfo.packageName }
+            .filterNot { it == SETTINGS_PACKAGE }
         return launchers.toSet() + context.packageName + "com.android.systemui"
     }
 
     /** Makes sure every app seen in usage data has a row, with defaults applied once. */
     suspend fun syncKnownApps() = withContext(Dispatchers.IO) {
         val defaults = defaultExclusions()
-        val seen = db.sessions().knownPackages() + launchableApps().map { it.packageName }
+        val launchable = launchableApps().map { it.packageName }.toSet()
+        val seen = db.sessions().knownPackages() + launchable
         val rows = seen.distinct().map { pkg ->
             val info = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull()
             AppEntity(
                 packageName = pkg,
                 label = label(pkg),
-                isSystem = info != null && info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                isSystem = pkg !in launchable && info != null && info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
                 excluded = pkg in defaults,
             )
         }
         // IGNORE on conflict: existing rows (and the user's choices) are kept.
         db.apps().insertIfMissing(rows)
+    }
+
+    private companion object {
+        const val SETTINGS_PACKAGE = "com.android.settings"
     }
 }
