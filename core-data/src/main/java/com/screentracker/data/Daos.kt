@@ -22,13 +22,15 @@ data class HourUsageRow(
 
 /**
  * "Not excluded" means: the app is not excluded, and it is not in an excluded group.
- * Apps with no row in `app` count as included.
+ * Apps with no row in `app` count as included. When `:hideSystem` is true, background system
+ * components (apps with no launcher icon, `app.isSystem`) are left out as well.
  */
 private const val INCLUDED = """
     s.packageName NOT IN (SELECT packageName FROM app WHERE excluded = 1)
     AND s.packageName NOT IN (
         SELECT a.packageName FROM app a JOIN app_group g ON a.groupId = g.id WHERE g.excluded = 1
     )
+    AND (:hideSystem = 0 OR s.packageName NOT IN (SELECT packageName FROM app WHERE isSystem = 1))
 """
 
 @Dao
@@ -45,7 +47,7 @@ interface SessionDao {
         ORDER BY totalMs DESC
         """
     )
-    fun usageForDay(fromMs: Long, toMs: Long): Flow<List<AppUsageRow>>
+    fun usageForDay(fromMs: Long, toMs: Long, hideSystem: Boolean): Flow<List<AppUsageRow>>
 
     @Query(
         """
@@ -56,7 +58,7 @@ interface SessionDao {
         ORDER BY totalMs DESC
         """
     )
-    suspend fun usageForDayOnce(fromMs: Long, toMs: Long): List<AppUsageRow>
+    suspend fun usageForDayOnce(fromMs: Long, toMs: Long, hideSystem: Boolean): List<AppUsageRow>
 
     /** Same as [usageForDay] but ignoring exclusions; used to show excluded apps on request. */
     @Query(
@@ -70,7 +72,14 @@ interface SessionDao {
 
     /** Sessions for the time-of-day chart. */
     @Query("SELECT s.packageName, s.startMs, s.endMs FROM session s WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED ORDER BY s.startMs")
-    fun sessionsForDay(fromMs: Long, toMs: Long): Flow<List<HourUsageRow>>
+    fun sessionsForDay(fromMs: Long, toMs: Long, hideSystem: Boolean): Flow<List<HourUsageRow>>
+
+    /** One app's stored pieces for a day, for the app detail screen. */
+    @Query("SELECT * FROM session WHERE packageName = :packageName AND startMs >= :fromMs AND startMs < :toMs ORDER BY startMs")
+    fun sessionsForApp(fromMs: Long, toMs: Long, packageName: String): Flow<List<SessionEntity>>
+
+    @Query("SELECT COALESCE(SUM(endMs - startMs), 0) FROM session WHERE startMs >= :fromMs AND startMs < :toMs AND packageName = :packageName")
+    fun totalForAppFlow(fromMs: Long, toMs: Long, packageName: String): Flow<Long>
 
     @Query("SELECT COALESCE(SUM(endMs - startMs), 0) FROM session WHERE startMs >= :fromMs AND startMs < :toMs AND packageName = :packageName")
     suspend fun totalForApp(fromMs: Long, toMs: Long, packageName: String): Long
@@ -98,6 +107,13 @@ interface AppDao {
 
     @Query("SELECT * FROM app WHERE packageName = :packageName")
     suspend fun get(packageName: String): AppEntity?
+
+    @Query("SELECT * FROM app WHERE packageName = :packageName")
+    fun observe(packageName: String): Flow<AppEntity?>
+
+    /** Keeps the system flag in step with what is installed, without touching the user's choices. */
+    @Query("UPDATE app SET isSystem = :isSystem WHERE packageName = :packageName")
+    suspend fun setSystem(packageName: String, isSystem: Boolean)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfMissing(apps: List<AppEntity>)
@@ -162,6 +178,9 @@ interface WidgetConfigDao {
 
     @Upsert
     suspend fun upsert(config: WidgetConfigEntity)
+
+    @Query("SELECT * FROM widget_config WHERE widgetId = :widgetId")
+    fun observe(widgetId: Int): Flow<WidgetConfigEntity?>
 
     @Query("DELETE FROM widget_config WHERE widgetId = :widgetId")
     suspend fun delete(widgetId: Int)

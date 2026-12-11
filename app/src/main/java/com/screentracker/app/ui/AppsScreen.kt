@@ -43,7 +43,7 @@ import java.time.LocalDate
 
 /** Exclusions, groups and daily limits. */
 @Composable
-fun AppsScreen(modifier: Modifier = Modifier) {
+fun AppsScreen(onOpenApp: (String) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val tracker = remember { ScreenTracker.get(context) }
     val policies = remember { PolicyRepository(tracker.db, tracker.settings) }
@@ -90,7 +90,7 @@ fun AppsScreen(modifier: Modifier = Modifier) {
             Text("Apps", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search") }, singleLine = true)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(selected = showSystem, onClick = { showSystem = !showSystem }, label = { Text("Show system apps") })
+                FilterChip(selected = showSystem, onClick = { showSystem = !showSystem }, label = { Text("Show background system components") })
             }
         }
         items(visible, key = { it.packageName }) { app ->
@@ -102,6 +102,7 @@ fun AppsScreen(modifier: Modifier = Modifier) {
                 onExcluded = { scope.launch { tracker.db.apps().setExcluded(app.packageName, it) } },
                 onGroup = { scope.launch { tracker.db.apps().setGroup(app.packageName, it) } },
                 onLimit = { limitFor = PolicyTarget.APP to app.packageName },
+                onOpen = { onOpenApp(app.packageName) },
             )
             HorizontalDivider()
         }
@@ -158,11 +159,12 @@ private fun AppSettingsRow(
     onExcluded: (Boolean) -> Unit,
     onGroup: (Long?) -> Unit,
     onLimit: () -> Unit,
+    onOpen: () -> Unit,
 ) {
     var groupMenu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).clickable(onClick = onOpen))
             Text("Excluded", style = MaterialTheme.typography.labelSmall)
             Spacer(Modifier.width(4.dp))
             Switch(checked = app.excluded, onCheckedChange = onExcluded)
@@ -184,7 +186,7 @@ private fun AppSettingsRow(
 }
 
 @Composable
-private fun LimitDialog(current: Int?, onDismiss: () -> Unit, onSave: (Int?) -> Unit) {
+internal fun LimitDialog(current: Int?, onDismiss: () -> Unit, onSave: (Int?) -> Unit) {
     var text by remember { mutableStateOf(current?.toString().orEmpty()) }
     AlertDialog(
         onDismissRequest = onDismiss,

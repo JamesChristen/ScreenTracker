@@ -19,6 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -36,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentracker.data.Settings
+import com.screentracker.data.ThemeMode
 import com.screentracker.enforcement.AccessibilityEnforcer
 import com.screentracker.usage.ScreenTracker
 import kotlinx.coroutines.launch
@@ -47,6 +50,8 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val dayStart by tracker.settings.dayStartHour.collectAsStateWithLifecycle(initialValue = Settings.DEFAULT_DAY_START_HOUR)
     var hourMenu by remember { mutableStateOf(false) }
+    val theme by tracker.settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+    val hideSystem by tracker.settings.hideSystemComponents.collectAsStateWithLifecycle(initialValue = true)
 
     var blockingOn by remember { mutableStateOf(AccessibilityEnforcer.isActive(context)) }
     val power = remember { context.getSystemService(PowerManager::class.java) }
@@ -63,6 +68,25 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
 
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
+                Text("Appearance", style = MaterialTheme.typography.titleSmall)
+                Row {
+                    ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = theme == mode,
+                            onClick = { scope.launch { tracker.settings.setThemeMode(mode) } },
+                            label = { Text(mode.label()) },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Counting", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
                 Text("Day starts at", style = MaterialTheme.typography.titleSmall)
                 Text("Use after midnight counts towards the previous day until this hour.", style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -75,6 +99,17 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
                             })
                         }
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Hide background system components", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Leaves out things with no app icon, like permission pop-ups and Google Play services sign-in sheets.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = hideSystem, onCheckedChange = { scope.launch { tracker.settings.setHideSystemComponents(it) } })
                 }
             }
         }

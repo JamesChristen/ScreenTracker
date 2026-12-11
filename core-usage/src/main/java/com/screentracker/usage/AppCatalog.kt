@@ -68,7 +68,12 @@ class AppCatalog(private val context: Context, private val db: ScreenTrackerData
         }
         // IGNORE on conflict: existing rows (and the user's choices) are kept.
         db.apps().insertIfMissing(rows)
+        // Installed state can change (and older rows used a different rule), so refresh the flag.
+        rows.forEach { db.apps().setSystem(it.packageName, it.isSystem) }
     }
+
+    /** True if the app has an icon in the app drawer. */
+    fun isLaunchable(packageName: String): Boolean = pm.getLaunchIntentForPackage(packageName) != null
 
     private companion object {
         const val SETTINGS_PACKAGE = "com.android.settings"
