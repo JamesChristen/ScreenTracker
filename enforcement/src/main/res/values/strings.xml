@@ -1,4 +1,5 @@
 <resources>
-    <string name="accessibility_service_label">Screen Tracker limits</string>
-    <string name="accessibility_description">Lets Screen Tracker see which app is open so it can pause apps that have reached their daily limit. It does not read anything on screen.</string>
+    <string name="accessibility_service_label">Screen Tracker limits and wind-down</string>
+    <string name="accessibility_description">Lets Screen Tracker see which app is open so it can pause apps that have reached their daily limit, and draw the dimming layer for the wind-down screen. It does not read anything on screen.</string>
+    <string name="wind_down_tile">Wind-down</string>
 </resources>

@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import com.screentracker.data.Settings
 import com.screentracker.data.ThemeMode
 import com.screentracker.enforcement.AccessibilityEnforcer
 import com.screentracker.usage.ScreenTracker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -59,6 +61,14 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         blockingOn = AccessibilityEnforcer.isActive(context)
         batteryOk = power.isIgnoringBatteryOptimizations(context.packageName)
+    }
+    // The service can also be switched on or off from Quick Settings shortcuts or adb while this
+    // screen is open, so check again every couple of seconds.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_000)
+            blockingOn = AccessibilityEnforcer.isActive(context)
+        }
     }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -115,17 +125,20 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(12.dp))
 
+        WindDownCard(tracker, serviceOn = blockingOn)
+        Spacer(Modifier.height(12.dp))
+
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text("App limits", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    if (blockingOn) "Blocking is on." else "Blocking is off. Limits won't pause apps until you turn it on.",
+                    if (blockingOn) "Blocking is on." else "Blocking is off. Limits won't pause apps, and the wind-down screen can't dim, until you turn it on.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (!blockingOn) {
                     Text(
                         "1. Open App info, tap ⋮ and choose \"Allow restricted settings\".\n" +
-                            "2. Open Accessibility, find Screen Tracker limits and switch it on.",
+                            "2. Open Accessibility, find Screen Tracker limits and wind-down and switch it on.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedButton(onClick = { context.startActivity(AccessibilityEnforcer.appInfoIntent(context)) }) { Text("1. App info") }

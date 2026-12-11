@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application>
+        <!-- Pauses apps over their limit, and draws the wind-down overlay. -->
         <service
             android:name=".LimitAccessibilityService"
             android:exported="false"
@@ -23,5 +24,20 @@
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
+        <receiver
+            android:name=".winddown.WindDownActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".winddown.WindDownTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_wind_down"
+            android:label="@string/wind_down_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

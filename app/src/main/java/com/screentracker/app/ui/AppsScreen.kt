@@ -1,6 +1,7 @@
 package com.screentracker.app.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.screentracker.data.AppEntity
@@ -193,7 +195,10 @@ internal fun LimitDialog(current: Int?, onDismiss: () -> Unit, onSave: (Int?) ->
         title = { Text("Daily limit (minutes)") },
         text = {
             Column {
-                OutlinedTextField(text, { text = it.filter(Char::isDigit) }, singleLine = true, label = { Text("Minutes per day") })
+                OutlinedTextField(
+                    text, { text = it.filter(Char::isDigit) }, singleLine = true, label = { Text("Minutes per day") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
                 Text("Lower limits apply now. Raising or removing a limit applies from tomorrow.", style = MaterialTheme.typography.bodySmall)
             }
         },
