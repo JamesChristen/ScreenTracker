@@ -1,0 +1,168 @@
+package com.screentracker.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/** Total foreground time per app for a day, with exclusions already applied. */
+data class AppUsageRow(
+    val packageName: String,
+    val totalMs: Long,
+    val opens: Int,
+)
+
+data class HourUsageRow(
+    val packageName: String,
+    val startMs: Long,
+    val endMs: Long,
+)
+
+/**
+ * "Not excluded" means: the app is not excluded, and it is not in an excluded group.
+ * Apps with no row in `app` count as included.
+ */
+private const val INCLUDED = """
+    s.packageName NOT IN (SELECT packageName FROM app WHERE excluded = 1)
+    AND s.packageName NOT IN (
+        SELECT a.packageName FROM app a JOIN app_group g ON a.groupId = g.id WHERE g.excluded = 1
+    )
+"""
+
+@Dao
+interface SessionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(sessions: List<SessionEntity>)
+
+    @Query(
+        """
+        SELECT s.packageName AS packageName, SUM(s.endMs - s.startMs) AS totalMs, SUM(CASE WHEN s.isContinuation THEN 0 ELSE 1 END) AS opens
+        FROM session s
+        WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED
+        GROUP BY s.packageName
+        ORDER BY totalMs DESC
+        """
+    )
+    fun usageForDay(fromMs: Long, toMs: Long): Flow<List<AppUsageRow>>
+
+    @Query(
+        """
+        SELECT s.packageName AS packageName, SUM(s.endMs - s.startMs) AS totalMs, SUM(CASE WHEN s.isContinuation THEN 0 ELSE 1 END) AS opens
+        FROM session s
+        WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED
+        GROUP BY s.packageName
+        ORDER BY totalMs DESC
+        """
+    )
+    suspend fun usageForDayOnce(fromMs: Long, toMs: Long): List<AppUsageRow>
+
+    /** Same as [usageForDay] but ignoring exclusions; used to show excluded apps on request. */
+    @Query(
+        """
+        SELECT s.packageName AS packageName, SUM(s.endMs - s.startMs) AS totalMs, SUM(CASE WHEN s.isContinuation THEN 0 ELSE 1 END) AS opens
+        FROM session s WHERE s.startMs >= :fromMs AND s.startMs < :toMs
+        GROUP BY s.packageName ORDER BY totalMs DESC
+        """
+    )
+    fun usageForDayAll(fromMs: Long, toMs: Long): Flow<List<AppUsageRow>>
+
+    /** Sessions for the time-of-day chart. */
+    @Query("SELECT s.packageName, s.startMs, s.endMs FROM session s WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED ORDER BY s.startMs")
+    fun sessionsForDay(fromMs: Long, toMs: Long): Flow<List<HourUsageRow>>
+
+    @Query("SELECT COALESCE(SUM(endMs - startMs), 0) FROM session WHERE startMs >= :fromMs AND startMs < :toMs AND packageName = :packageName")
+    suspend fun totalForApp(fromMs: Long, toMs: Long, packageName: String): Long
+
+    @Query("SELECT DISTINCT packageName FROM session ORDER BY packageName")
+    suspend fun knownPackages(): List<String>
+
+    @Query("DELETE FROM session WHERE startMs < :beforeMs")
+    suspend fun deleteBefore(beforeMs: Long)
+}
+
+@Dao
+interface UnlockDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAll(unlocks: List<UnlockEntity>)
+
+    @Query("SELECT COUNT(*) FROM unlock WHERE atMs >= :fromMs AND atMs < :toMs")
+    fun countForDay(fromMs: Long, toMs: Long): Flow<Int>
+}
+
+@Dao
+interface AppDao {
+    @Query("SELECT * FROM app")
+    fun all(): Flow<List<AppEntity>>
+
+    @Query("SELECT * FROM app WHERE packageName = :packageName")
+    suspend fun get(packageName: String): AppEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfMissing(apps: List<AppEntity>)
+
+    @Upsert
+    suspend fun upsert(app: AppEntity)
+
+    @Query("UPDATE app SET excluded = :excluded WHERE packageName = :packageName")
+    suspend fun setExcluded(packageName: String, excluded: Boolean)
+
+    @Query("UPDATE app SET groupId = :groupId WHERE packageName = :packageName")
+    suspend fun setGroup(packageName: String, groupId: Long?)
+}
+
+@Dao
+interface AppGroupDao {
+    @Query("SELECT * FROM app_group ORDER BY name")
+    fun all(): Flow<List<AppGroupEntity>>
+
+    @Upsert
+    suspend fun upsert(group: AppGroupEntity): Long
+
+    @Query("DELETE FROM app_group WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface PolicyDao {
+    /** Policies in force on [day]: for each target, the newest version effective on or before that day. */
+    @Query(
+        """
+        SELECT * FROM policy p
+        WHERE p.enabled = 1 AND p.effectiveFromDay <= :day
+          AND p.effectiveFromDay = (
+            SELECT MAX(q.effectiveFromDay) FROM policy q
+            WHERE q.targetType = p.targetType AND q.targetId = p.targetId AND q.effectiveFromDay <= :day
+          )
+        """
+    )
+    suspend fun activeOn(day: String): List<PolicyEntity>
+
+    @Query("SELECT * FROM policy ORDER BY targetType, targetId, effectiveFromDay")
+    fun all(): Flow<List<PolicyEntity>>
+
+    @Insert
+    suspend fun insert(policy: PolicyEntity): Long
+}
+
+@Dao
+interface IngestStateDao {
+    @Query("SELECT * FROM ingest_state WHERE id = 0")
+    suspend fun get(): IngestStateEntity?
+
+    @Upsert
+    suspend fun set(state: IngestStateEntity)
+}
+
+@Dao
+interface WidgetConfigDao {
+    @Query("SELECT * FROM widget_config WHERE widgetId = :widgetId")
+    suspend fun get(widgetId: Int): WidgetConfigEntity?
+
+    @Upsert
+    suspend fun upsert(config: WidgetConfigEntity)
+
+    @Query("DELETE FROM widget_config WHERE widgetId = :widgetId")
+    suspend fun delete(widgetId: Int)
+}

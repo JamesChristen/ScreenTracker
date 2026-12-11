@@ -1,0 +1,4 @@
+<resources>
+    <string name="widget_name">Screen time today</string>
+    <string name="widget_description">Today\'s screen time and your top apps</string>
+</resources>

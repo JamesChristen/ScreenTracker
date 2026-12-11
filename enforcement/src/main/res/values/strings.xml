@@ -1,0 +1,4 @@
+<resources>
+    <string name="accessibility_service_label">Screen Tracker limits</string>
+    <string name="accessibility_description">Lets Screen Tracker see which app is open so it can pause apps that have reached their daily limit. It does not read anything on screen.</string>
+</resources>
