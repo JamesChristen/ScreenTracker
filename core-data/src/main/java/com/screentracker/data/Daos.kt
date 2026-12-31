@@ -7,7 +7,7 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
-/** Total foreground time per app for a day, with exclusions already applied. */
+/** Total foreground time per app for a day. */
 data class AppUsageRow(
     val packageName: String,
     val totalMs: Long,
@@ -21,15 +21,19 @@ data class HourUsageRow(
 )
 
 /**
- * "Not excluded" means: the app is not excluded, and it is not in an excluded group.
- * Apps with no row in `app` count as included. When `:hideSystem` is true, background system
- * components (apps with no launcher icon, `app.isSystem`) are left out as well.
+ * Keeps the apps that count towards screen time, or with `:excluded` true, only the excluded ones.
+ *
+ * "Excluded" means: the app is excluded, or it is in an excluded group. Apps with no row in `app`
+ * count as included. When `:hideSystem` is true, background system components (apps with no
+ * launcher icon, `app.isSystem`) are left out either way.
  */
-private const val INCLUDED = """
-    s.packageName NOT IN (SELECT packageName FROM app WHERE excluded = 1)
-    AND s.packageName NOT IN (
-        SELECT a.packageName FROM app a JOIN app_group g ON a.groupId = g.id WHERE g.excluded = 1
-    )
+private const val IN_SCOPE = """
+    (
+        s.packageName IN (SELECT packageName FROM app WHERE excluded = 1)
+        OR s.packageName IN (
+            SELECT a.packageName FROM app a JOIN app_group g ON a.groupId = g.id WHERE g.excluded = 1
+        )
+    ) = :excluded
     AND (:hideSystem = 0 OR s.packageName NOT IN (SELECT packageName FROM app WHERE isSystem = 1))
 """
 
@@ -42,37 +46,31 @@ interface SessionDao {
         """
         SELECT s.packageName AS packageName, SUM(s.endMs - s.startMs) AS totalMs, SUM(CASE WHEN s.isContinuation THEN 0 ELSE 1 END) AS opens
         FROM session s
-        WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED
+        WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $IN_SCOPE
         GROUP BY s.packageName
         ORDER BY totalMs DESC
         """
     )
-    fun usageForDay(fromMs: Long, toMs: Long, hideSystem: Boolean): Flow<List<AppUsageRow>>
+    fun usageForDay(fromMs: Long, toMs: Long, hideSystem: Boolean, excluded: Boolean = false): Flow<List<AppUsageRow>>
 
     @Query(
         """
         SELECT s.packageName AS packageName, SUM(s.endMs - s.startMs) AS totalMs, SUM(CASE WHEN s.isContinuation THEN 0 ELSE 1 END) AS opens
         FROM session s
-        WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED
+        WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $IN_SCOPE
         GROUP BY s.packageName
         ORDER BY totalMs DESC
         """
     )
-    suspend fun usageForDayOnce(fromMs: Long, toMs: Long, hideSystem: Boolean): List<AppUsageRow>
+    suspend fun usageForDayOnce(fromMs: Long, toMs: Long, hideSystem: Boolean, excluded: Boolean = false): List<AppUsageRow>
 
-    /** Same as [usageForDay] but ignoring exclusions; used to show excluded apps on request. */
-    @Query(
-        """
-        SELECT s.packageName AS packageName, SUM(s.endMs - s.startMs) AS totalMs, SUM(CASE WHEN s.isContinuation THEN 0 ELSE 1 END) AS opens
-        FROM session s WHERE s.startMs >= :fromMs AND s.startMs < :toMs
-        GROUP BY s.packageName ORDER BY totalMs DESC
-        """
-    )
-    fun usageForDayAll(fromMs: Long, toMs: Long): Flow<List<AppUsageRow>>
+    /** True if time in [packageName] counts towards screen time, by the same rules as [usageForDay]. */
+    @Query("SELECT EXISTS(SELECT 1 FROM (SELECT :packageName AS packageName) s WHERE $IN_SCOPE)")
+    suspend fun isInScope(packageName: String, hideSystem: Boolean, excluded: Boolean = false): Boolean
 
     /** Sessions for the time-of-day chart. */
-    @Query("SELECT s.packageName, s.startMs, s.endMs FROM session s WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $INCLUDED ORDER BY s.startMs")
-    fun sessionsForDay(fromMs: Long, toMs: Long, hideSystem: Boolean): Flow<List<HourUsageRow>>
+    @Query("SELECT s.packageName, s.startMs, s.endMs FROM session s WHERE s.startMs >= :fromMs AND s.startMs < :toMs AND $IN_SCOPE ORDER BY s.startMs")
+    fun sessionsForDay(fromMs: Long, toMs: Long, hideSystem: Boolean, excluded: Boolean = false): Flow<List<HourUsageRow>>
 
     /** One app's stored pieces for a day, for the app detail screen. */
     @Query("SELECT * FROM session WHERE packageName = :packageName AND startMs >= :fromMs AND startMs < :toMs ORDER BY startMs")
@@ -142,15 +140,17 @@ interface AppGroupDao {
 
 @Dao
 interface PolicyDao {
-    /** Policies in force on [day]: for each target, the newest version effective on or before that day. */
+    /**
+     * Policies in force on [day]: for each target, the most recently saved version that has come
+     * into effect by then. [inForce] is the same rule for lists already in memory.
+     */
     @Query(
         """
         SELECT * FROM policy p
-        WHERE p.enabled = 1 AND p.effectiveFromDay <= :day
-          AND p.effectiveFromDay = (
-            SELECT MAX(q.effectiveFromDay) FROM policy q
+        WHERE p.enabled = 1 AND p.id = (
+            SELECT MAX(q.id) FROM policy q
             WHERE q.targetType = p.targetType AND q.targetId = p.targetId AND q.effectiveFromDay <= :day
-          )
+        )
         """
     )
     suspend fun activeOn(day: String): List<PolicyEntity>

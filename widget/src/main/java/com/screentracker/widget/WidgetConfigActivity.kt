@@ -93,8 +93,8 @@ private fun WidgetLayout.title() = when (this) {
 
 private fun WidgetLayout.hint() = when (this) {
     WidgetLayout.TOTAL_ONLY -> "Today's screen time in large text."
-    WidgetLayout.TOP_APPS -> "Your most-used apps today under the total."
-    WidgetLayout.TOP_APPS_WITH_CHART -> "Adds 24 hourly bars when the widget is about 2×2 or bigger."
+    WidgetLayout.TOP_APPS -> "Your most-used apps today under the total, as many as fit."
+    WidgetLayout.TOP_APPS_WITH_CHART -> "Adds 24 hourly bars when there is room for them above the apps."
     WidgetLayout.PINNED_APP -> "Time in one app you choose."
 }
 

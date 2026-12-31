@@ -8,7 +8,7 @@ import com.screentracker.data.Settings
 import com.screentracker.data.DayBoundary
 import kotlinx.coroutines.flow.first
 
-/** How much of a daily limit is left for one app right now. */
+/** How much of a daily limit is left right now. */
 data class LimitStatus(
     val packageName: String,
     val policy: PolicyEntity,
@@ -17,7 +17,16 @@ data class LimitStatus(
 ) {
     val remainingMs: Long get() = (limitMs - usedMs).coerceAtLeast(0)
     val isBlocked: Boolean get() = usedMs >= limitMs
+    val isTotal: Boolean get() = policy.targetType == PolicyTarget.TOTAL
 }
+
+/** What applies to one app now. */
+data class LimitCheck(
+    /** The tightest limit in force, or null if none is. */
+    val status: LimitStatus?,
+    /** Set when the total limit would apply to this app but is paused: check again then. */
+    val totalPausedUntilMs: Long? = null,
+)
 
 /**
  * Works out which apps are over their daily limit. Used by the enforcement service.
@@ -25,33 +34,59 @@ data class LimitStatus(
  */
 class LimitChecker(private val db: ScreenTrackerDatabase, private val settings: Settings) {
 
-    /** The tightest limit affecting [packageName] today, or null if it has none. */
-    suspend fun statusFor(packageName: String, nowMs: Long = System.currentTimeMillis()): LimitStatus? {
+    /**
+     * The tightest limit affecting [packageName] today: its own, its group's or the total.
+     * With [includeTotal] false the total limit is ignored, for apps it must never pause.
+     */
+    suspend fun check(
+        packageName: String,
+        includeTotal: Boolean = true,
+        nowMs: Long = System.currentTimeMillis(),
+    ): LimitCheck {
         val boundary = DayBoundary(settings.dayStartHour.first())
         val day = boundary.today(nowMs)
         val from = boundary.startOf(day)
         val policies = db.policies().activeOn(day.toString()).filter { it.dailyLimitMinutes != null }
-        if (policies.isEmpty()) return null
+        if (policies.isEmpty()) return LimitCheck(null)
 
         val app = db.apps().get(packageName)
         val relevant = policies.filter {
             (it.targetType == PolicyTarget.APP && it.targetId == packageName) ||
                 (it.targetType == PolicyTarget.GROUP && app?.groupId != null && it.targetId == app.groupId.toString())
         }
-        if (relevant.isEmpty()) return null
+        val hideSystem = settings.hideSystemComponents.first()
+        val total = policies.firstOrNull { it.targetType == PolicyTarget.TOTAL }
+            ?.takeIf { includeTotal && db.sessions().isInScope(packageName, hideSystem) }
+        val pausedUntil = settings.totalLimitPausedUntilMs.first().takeIf { total != null && nowMs < it }
 
-        val open = db.ingestState().get()
-        fun ongoing(pkg: String): Long =
-            if (open?.openPackage == pkg && open.openSinceMs != null) nowMs - maxOf(open.openSinceMs!!, from) else 0
-
-        return relevant.map { policy ->
+        val own = relevant.map { policy ->
             val packages = when (policy.targetType) {
-                PolicyTarget.APP -> listOf(packageName)
                 PolicyTarget.GROUP -> db.apps().all().first().filter { it.groupId.toString() == policy.targetId }.map { it.packageName }
+                else -> listOf(packageName)
             }
-            val used = packages.sumOf { db.sessions().totalForApp(from, nowMs, it) + ongoing(it) }
+            val used = packages.sumOf { db.sessions().totalForApp(from, nowMs, it) + ongoing(it, from, nowMs) }
             LimitStatus(packageName, policy, used, policy.dailyLimitMinutes!! * 60_000L)
-        }.minBy { it.remainingMs }
+        }
+        val overall = if (total != null && pausedUntil == null) {
+            LimitStatus(packageName, total, totalUsedMs(from, nowMs, hideSystem), total.dailyLimitMinutes!! * 60_000L)
+        } else {
+            null
+        }
+        // On a tie minBy keeps the first, so an app's own limit (which can't be paused) wins over the total.
+        return LimitCheck((own + listOfNotNull(overall)).minByOrNull { it.remainingMs }, pausedUntil)
+    }
+
+    /** Time in all counted apps since [from]: the dashboard's total plus the open session. */
+    private suspend fun totalUsedMs(from: Long, nowMs: Long, hideSystem: Boolean): Long {
+        val stored = db.sessions().usageForDayOnce(from, nowMs, hideSystem).sumOf { it.totalMs }
+        val open = db.ingestState().get()?.openPackage ?: return stored
+        return if (db.sessions().isInScope(open, hideSystem)) stored + ongoing(open, from, nowMs) else stored
+    }
+
+    private suspend fun ongoing(pkg: String, from: Long, nowMs: Long): Long {
+        val open = db.ingestState().get() ?: return 0
+        val since = open.openSinceMs ?: return 0
+        return if (open.openPackage == pkg) (nowMs - maxOf(since, from)).coerceAtLeast(0) else 0
     }
 }
 
@@ -59,6 +94,8 @@ class LimitChecker(private val db: ScreenTrackerDatabase, private val settings: 
 class PolicyRepository(private val db: ScreenTrackerDatabase, private val settings: Settings) {
 
     val all = db.policies().all()
+
+    suspend fun setTotalLimit(minutes: Int?) = setDailyLimit(PolicyTarget.TOTAL, PolicyEntity.TOTAL_ID, minutes)
 
     suspend fun setDailyLimit(targetType: PolicyTarget, targetId: String, minutes: Int?) {
         val boundary = DayBoundary(settings.dayStartHour.first())
@@ -78,4 +115,11 @@ class PolicyRepository(private val db: ScreenTrackerDatabase, private val settin
             )
         )
     }
+}
+
+/** A limit as "3h", "2h 30m" or "45m". */
+fun formatLimit(minutes: Int): String = when {
+    minutes < 60 -> "${minutes}m"
+    minutes % 60 == 0 -> "${minutes / 60}h"
+    else -> "${minutes / 60}h ${minutes % 60}m"
 }
