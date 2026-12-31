@@ -55,18 +55,19 @@ data class AppGroupEntity(
     val excluded: Boolean = false,
 )
 
-enum class PolicyTarget { APP, GROUP }
+/** TOTAL is the limit on all counted (non-excluded) apps together. Stored by name. */
+enum class PolicyTarget { APP, GROUP, TOTAL }
 enum class PolicySource { LOCAL, REMOTE }
 
 /**
- * A rule applied to an app or group. v1 only uses daily limits from LOCAL.
+ * A rule applied to an app, a group or total screen time. v1 only uses daily limits from LOCAL.
  * REMOTE and deviceId exist so parental policies pushed from another phone can be added later.
  */
 @Entity(tableName = "policy", indices = [Index(value = ["targetType", "targetId"])])
 data class PolicyEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val targetType: PolicyTarget,
-    /** Package name for APP, group id (as text) for GROUP. */
+    /** Package name for APP, group id (as text) for GROUP, [TOTAL_ID] for TOTAL. */
     val targetId: String,
     val dailyLimitMinutes: Int?,
     val source: PolicySource = PolicySource.LOCAL,
@@ -75,7 +76,19 @@ data class PolicyEntity(
     val enabled: Boolean = true,
     /** Usage day from which this version of the policy applies (limit changes apply from tomorrow). */
     val effectiveFromDay: String,
-)
+) {
+    companion object {
+        const val TOTAL_ID = "total"
+    }
+}
+
+/** The version of a target's policy in force on [day]: the last one saved that has come into effect. */
+fun List<PolicyEntity>.inForce(type: PolicyTarget, id: String, day: String): PolicyEntity? =
+    filter { it.targetType == type && it.targetId == id && it.effectiveFromDay <= day }.maxByOrNull { it.id }
+
+/** A saved change that takes over after [day], or null. Changes since replaced by a newer one don't count. */
+fun List<PolicyEntity>.pending(type: PolicyTarget, id: String, day: String): PolicyEntity? =
+    filter { it.targetType == type && it.targetId == id }.maxByOrNull { it.id }?.takeIf { it.effectiveFromDay > day }
 
 /** Bookkeeping for the event importer. Single row with id = 0. */
 @Entity(tableName = "ingest_state")

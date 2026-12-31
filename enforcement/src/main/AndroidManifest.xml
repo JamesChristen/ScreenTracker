@@ -29,6 +29,10 @@
             android:name=".winddown.WindDownActionReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".total.TotalLimitActionReceiver"
+            android:exported="false" />
+
         <service
             android:name=".winddown.WindDownTileService"
             android:exported="true"

@@ -38,6 +38,7 @@ import com.screentracker.data.AppEntity
 import com.screentracker.data.DayBoundary
 import com.screentracker.data.PolicyTarget
 import com.screentracker.data.Settings
+import com.screentracker.data.inForce
 import com.screentracker.policy.PolicyRepository
 import com.screentracker.usage.ScreenTracker
 import kotlinx.coroutines.launch
@@ -64,9 +65,7 @@ fun AppDetailScreen(packageName: String, initialDayOffset: Long, onBack: () -> U
     var editLimit by remember { mutableStateOf(false) }
 
     val todayKey = today.toString()
-    val limit = allPolicies
-        .filter { it.targetType == PolicyTarget.APP && it.targetId == packageName && it.effectiveFromDay <= todayKey }
-        .maxByOrNull { it.effectiveFromDay }?.dailyLimitMinutes
+    val limit = allPolicies.inForce(PolicyTarget.APP, packageName, todayKey)?.dailyLimitMinutes
     val label = tracker.catalog.label(packageName)
     val icon = rememberAppIcon(tracker, packageName)
     val total = sessions.sumOf { it.durationMs }

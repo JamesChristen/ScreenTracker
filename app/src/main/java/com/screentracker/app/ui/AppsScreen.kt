@@ -38,6 +38,8 @@ import com.screentracker.data.AppEntity
 import com.screentracker.data.AppGroupEntity
 import com.screentracker.data.PolicyEntity
 import com.screentracker.data.PolicyTarget
+import com.screentracker.data.inForce
+import com.screentracker.data.pending
 import com.screentracker.policy.PolicyRepository
 import com.screentracker.usage.ScreenTracker
 import kotlinx.coroutines.launch
@@ -60,13 +62,10 @@ fun AppsScreen(onOpenApp: (String) -> Unit, modifier: Modifier = Modifier) {
     var limitFor by remember { mutableStateOf<Pair<PolicyTarget, String>?>(null) }
     var newGroup by remember { mutableStateOf(false) }
 
-    val today = LocalDate.now().toString()
-    fun limitOf(type: PolicyTarget, id: String): Int? = allPolicies
-        .filter { it.targetType == type && it.targetId == id && it.effectiveFromDay <= today }
-        .maxByOrNull { it.effectiveFromDay }?.dailyLimitMinutes
-    fun pendingOf(type: PolicyTarget, id: String): PolicyEntity? = allPolicies
-        .filter { it.targetType == type && it.targetId == id && it.effectiveFromDay > today }
-        .maxByOrNull { it.effectiveFromDay }
+    val usageDay by tracker.usage.today().collectAsStateWithLifecycle(initialValue = LocalDate.now())
+    val today = usageDay.toString()
+    fun limitOf(type: PolicyTarget, id: String): Int? = allPolicies.inForce(type, id, today)?.dailyLimitMinutes
+    fun pendingOf(type: PolicyTarget, id: String): PolicyEntity? = allPolicies.pending(type, id, today)
 
     val visible = apps
         .filter { showSystem || !it.isSystem }

@@ -1,21 +1,33 @@
 package com.screentracker.app.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.screentracker.data.HourUsageRow
 import java.time.Instant
@@ -87,24 +99,58 @@ fun HourAxis(dayStartHour: Int, step: Int) {
     }
 }
 
-/** Seven daily totals as bars, oldest first, labelled with the weekday initial. */
+/**
+ * Seven daily totals as bars, oldest first, labelled with the weekday initial. Tapping a bar shows
+ * that day's exact time underneath; tapping it again clears it.
+ */
 @Composable
 fun WeekBars(days: List<Pair<LocalDate, Long>>, colour: Color = MaterialTheme.colorScheme.tertiary) {
     val max = (days.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(60_000L).toFloat()
     val track = MaterialTheme.colorScheme.surfaceVariant
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        days.forEach { (day, ms) ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Canvas(Modifier.width(24.dp).height(64.dp)) {
-                    drawRoundRect(track, Offset.Zero, size, CornerRadius(4f))
-                    val h = size.height * ms / max
-                    if (h > 0) drawRoundRect(colour, Offset(0f, size.height - h), Size(size.width, h.coerceAtLeast(2f)), CornerRadius(4f))
+    var selected by remember { mutableStateOf<LocalDate?>(null) }
+    // Null as well when the chart has moved on to a week without the selected day.
+    val shown = days.firstOrNull { it.first == selected }
+    Column {
+        Row(Modifier.fillMaxWidth()) {
+            days.forEach { (day, ms) ->
+                val isShown = day == shown?.first
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .selectable(selected = isShown) { selected = if (isShown) null else day }
+                        .semantics { contentDescription = dayTotal(day, ms) }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val barColour = if (shown == null || isShown) colour else colour.copy(alpha = 0.4f)
+                    Canvas(Modifier.width(24.dp).height(64.dp)) {
+                        drawRoundRect(track, Offset.Zero, size, CornerRadius(4f))
+                        val h = size.height * ms / max
+                        if (h > 0) drawRoundRect(barColour, Offset(0f, size.height - h), Size(size.width, h.coerceAtLeast(2f)), CornerRadius(4f))
+                    }
+                    Text(
+                        day.dayOfWeek.name.take(1),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isShown) FontWeight.Bold else null,
+                    )
                 }
-                Text(day.dayOfWeek.name.take(1), style = MaterialTheme.typography.labelSmall)
             }
         }
+        Text(
+            shown?.let { (day, ms) -> dayTotal(day, ms) } ?: "Tap a bar to see that day's time",
+            style = if (shown != null) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+            color = if (shown != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 20.dp),
+        )
     }
 }
+
+private val weekdayAndDate = DateTimeFormatter.ofPattern("EEE d MMM")
+
+private fun dayTotal(day: LocalDate, ms: Long): String =
+    "${day.format(weekdayAndDate)} · ${if (ms > 0) formatDuration(ms) else "no use"}"
 
 /** Distinct colours for the timeline rows. */
 val timelinePalette = listOf(

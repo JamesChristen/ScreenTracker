@@ -71,6 +71,14 @@ class Settings(private val context: Context) {
         }
     }
 
+    /** While now is before this, the total screen time limit is not enforced. 0 when not paused. */
+    val totalLimitPausedUntilMs: Flow<Long> =
+        context.dataStore.data.map { it[TOTAL_PAUSED_UNTIL] ?: 0L }.distinctUntilChanged()
+
+    suspend fun setTotalLimitPausedUntil(untilMs: Long) {
+        context.dataStore.edit { it[TOTAL_PAUSED_UNTIL] = untilMs }
+    }
+
     private fun Preferences.windDown() = WindDownConfig(
         enabled = this[WD_ENABLED] ?: false,
         startMinute = this[WD_START] ?: (22 * 60),
@@ -95,6 +103,7 @@ class Settings(private val context: Context) {
         private val DEVICE_ID = stringPreferencesKey("device_id")
         private val THEME = stringPreferencesKey("theme")
         private val HIDE_SYSTEM = booleanPreferencesKey("hide_system_components")
+        private val TOTAL_PAUSED_UNTIL = longPreferencesKey("total_limit_paused_until")
         private val WD_ENABLED = booleanPreferencesKey("wind_down_enabled")
         private val WD_START = intPreferencesKey("wind_down_start_minute")
         private val WD_END = intPreferencesKey("wind_down_end_minute")

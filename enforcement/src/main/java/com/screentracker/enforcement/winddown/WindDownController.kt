@@ -12,11 +12,14 @@ import androidx.core.app.NotificationCompat
 import com.screentracker.data.Settings
 import com.screentracker.data.WindDownConfig
 import com.screentracker.enforcement.R
+import com.screentracker.enforcement.broadcasts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
@@ -43,12 +46,16 @@ class WindDownController(
             }
         )
         job = scope.launch {
-            settings.windDown.collectLatest { config ->
+            // delay() stands still while the phone sleeps and doesn't follow clock changes, so start
+            // again when the screen comes on or the time is set.
+            val clock = service.broadcasts(Intent.ACTION_SCREEN_ON, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)
+                .onStart { emit(Unit) }
+            combine(settings.windDown, clock) { config, _ -> config }.collectLatest { config ->
                 while (true) {
                     val now = System.currentTimeMillis()
                     val state = WindDown.state(config, now)
                     withContext(Dispatchers.Main) { apply(config, state) }
-                    delay(untilNextChange(config, state, now))
+                    delay(untilNextChange(state, now) ?: break)
                 }
             }
         }
@@ -73,15 +80,15 @@ class WindDownController(
         }
     }
 
-    /** Sleep until the next boundary (start, end or pause ending), but wake at least every minute. */
-    private fun untilNextChange(c: WindDownConfig, state: WindDownState, now: Long): Long {
+    /** Time to the next boundary (start, end or pause ending), or null if only a new setting changes it. */
+    private fun untilNextChange(state: WindDownState, now: Long): Long? {
         val next = when (state) {
             is WindDownState.Active -> state.untilMs
             is WindDownState.Paused -> state.untilMs
             is WindDownState.Waiting -> state.startsAtMs
-            WindDownState.Off -> now + 60_000
+            WindDownState.Off -> return null
         }
-        return (next - now + 500).coerceIn(1_000, 60_000)
+        return (next - now + 500).coerceAtLeast(1_000)
     }
 
     private fun notify(state: WindDownState) {

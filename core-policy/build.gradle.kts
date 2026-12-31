@@ -21,4 +21,5 @@ dependencies {
     api(project(":core-data"))
     api(project(":core-usage"))
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

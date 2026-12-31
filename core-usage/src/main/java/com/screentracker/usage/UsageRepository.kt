@@ -36,23 +36,24 @@ class UsageRepository(private val db: ScreenTrackerDatabase, private val setting
 
     fun today(): Flow<LocalDate> = boundary.map { it.today() }
 
-    fun dayUsage(day: LocalDate, includeExcluded: Boolean = false): Flow<DayUsage> =
+    /** Counted apps on [day], or with [excluded] only the apps left out of screen time. */
+    fun dayUsage(day: LocalDate, excluded: Boolean = false): Flow<DayUsage> =
         query.flatMapLatest { (b, hide) ->
             val from = b.startOf(day)
             val to = b.endOf(day)
-            val apps = if (includeExcluded) db.sessions().usageForDayAll(from, to) else db.sessions().usageForDay(from, to, hide)
+            val apps = db.sessions().usageForDay(from, to, hide, excluded)
             combine(apps, db.unlocks().countForDay(from, to)) { rows, unlocks ->
                 DayUsage(day, rows.sumOf { it.totalMs }, rows, unlocks)
             }
         }
 
-    fun sessions(day: LocalDate): Flow<List<HourUsageRow>> =
-        query.flatMapLatest { (b, hide) -> db.sessions().sessionsForDay(b.startOf(day), b.endOf(day), hide) }
+    fun sessions(day: LocalDate, excluded: Boolean = false): Flow<List<HourUsageRow>> =
+        query.flatMapLatest { (b, hide) -> db.sessions().sessionsForDay(b.startOf(day), b.endOf(day), hide, excluded) }
 
     /** Totals for the 7 days ending on [lastDay], oldest first, for the weekly trend. */
-    fun week(lastDay: LocalDate): Flow<List<DayUsage>> {
+    fun week(lastDay: LocalDate, excluded: Boolean = false): Flow<List<DayUsage>> {
         val days = (6 downTo 0).map { lastDay.minusDays(it.toLong()) }
-        return combine(days.map { dayUsage(it) }) { it.toList() }
+        return combine(days.map { dayUsage(it, excluded) }) { it.toList() }
     }
 
     /** One app's sessions on [day], with the hourly pieces joined. */
