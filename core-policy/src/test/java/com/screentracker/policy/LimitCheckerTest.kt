@@ -67,6 +67,19 @@ class LimitCheckerTest {
 
     private suspend fun check(pkg: String, includeTotal: Boolean = true) = checker.check(pkg, includeTotal, now)
 
+    @Test fun onlyAppsUnderALimitAreLimited() = runBlocking {
+        suspend fun limited() = listOf("video", "chat", "maps", "mail", "popup").filter { checker.isLimited(it, now) }
+        assertEquals(emptyList<String>(), limited())
+        policies.setDailyLimit(PolicyTarget.APP, "video", 60)
+        policies.setDailyLimit(PolicyTarget.GROUP, db.apps().get("mail")!!.groupId.toString(), 60)
+        assertEquals(listOf("video", "mail"), limited())
+        policies.setTotalLimit(180)
+        assertEquals(listOf("video", "chat", "mail"), limited())
+        // A paused total limit still has to be watched for the end of the pause.
+        settings.setTotalLimitPausedUntil(now + HOUR)
+        assertEquals(listOf("video", "chat", "mail"), limited())
+    }
+
     @Test fun totalCountsOnlyCountedAppsToday() = runBlocking {
         policies.setTotalLimit(90)
         val status = check("video").status!!

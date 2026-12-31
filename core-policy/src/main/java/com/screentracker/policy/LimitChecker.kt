@@ -35,6 +35,24 @@ data class LimitCheck(
 class LimitChecker(private val db: ScreenTrackerDatabase, private val settings: Settings) {
 
     /**
+     * True if any limit, paused or not, covers [packageName] today. Needs no usage figures, so it
+     * can be asked before importing them.
+     */
+    suspend fun isLimited(packageName: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val day = DayBoundary(settings.dayStartHour.first()).today(nowMs)
+        val policies = db.policies().activeOn(day.toString()).filter { it.dailyLimitMinutes != null }
+        if (policies.isEmpty()) return false
+        val group = db.apps().get(packageName)?.groupId?.toString()
+        return policies.any {
+            when (it.targetType) {
+                PolicyTarget.APP -> it.targetId == packageName
+                PolicyTarget.GROUP -> it.targetId == group
+                PolicyTarget.TOTAL -> db.sessions().isInScope(packageName, settings.hideSystemComponents.first())
+            }
+        }
+    }
+
+    /**
      * The tightest limit affecting [packageName] today: its own, its group's or the total.
      * With [includeTotal] false the total limit is ignored, for apps it must never pause.
      */

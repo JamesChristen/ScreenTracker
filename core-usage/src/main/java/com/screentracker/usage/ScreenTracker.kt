@@ -3,6 +3,9 @@ package com.screentracker.usage
 import android.content.Context
 import com.screentracker.data.ScreenTrackerDatabase
 import com.screentracker.data.Settings
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -22,6 +25,23 @@ class ScreenTracker private constructor(context: Context) {
     fun addImportListener(listener: suspend () -> Unit) { importListeners += listener }
 
     suspend fun notifyImported() = importListeners.forEach { runCatching { it() } }
+
+    private val notifyLock = Mutex()
+    private var lastNotified: List<DayUsage>? = null
+
+    /**
+     * Tells listeners only if today's figures differ from last time. Compares the figures rather than
+     * counting imported rows, so a new day or a changed exclusion counts too. Excluded apps are
+     * included because a widget can be pinned to one.
+     */
+    suspend fun notifyIfChanged() = notifyLock.withLock {
+        val today = usage.today().first()
+        val figures = listOf(usage.dayUsage(today).first(), usage.dayUsage(today, excluded = true).first())
+        if (figures != lastNotified) {
+            notifyImported()
+            lastNotified = figures
+        }
+    }
 
     /** Import now, then tell listeners. */
     suspend fun refresh() {

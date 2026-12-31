@@ -11,7 +11,7 @@ Design spec: see the "Screen time app design spec" doc in the Claude project.
 | Module | What it holds |
 | --- | --- |
 | `core-data` | Room database (sessions, unlocks, apps, groups, policies, widget config) and settings |
-| `core-usage` | Usage access check, event importer, session building, read-side repository, 15-min import worker |
+| `core-usage` | Usage access check, event importer, session building, read-side repository, background import worker |
 | `core-policy` | Daily limits: which apps are over their limit, and writing limits |
 | `enforcement` | `Enforcer` interface, the Accessibility Service that pauses apps, the block screen, and wind-down (screen filter overlay, notification, Quick Settings tile) |
 | `widget` | Glance home screen widget and its per-widget options screen |

@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit
  * Copies Android's usage event log into our database as sessions and unlocks.
  *
  * Android keeps raw events for a limited, device-dependent time, so this runs often
- * (every 15 minutes, on app open, and before limit checks) and remembers where it stopped.
+ * (on returning home or unlocking, on app open, before limit checks, and in [ImportWorker] as a
+ * fallback) and remembers where it stopped.
  */
 class EventImporter(
     private val context: Context,

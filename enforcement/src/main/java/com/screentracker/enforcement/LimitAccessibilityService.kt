@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.inputmethod.InputMethodManager
@@ -13,10 +14,12 @@ import com.screentracker.enforcement.total.TotalLimit
 import com.screentracker.enforcement.winddown.WindDownController
 import com.screentracker.policy.LimitChecker
 import com.screentracker.policy.LimitStatus
+import com.screentracker.usage.ImportWorker
 import com.screentracker.usage.ScreenTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Watches which app is in front. If it, its group or total screen time is over the daily limit,
@@ -37,6 +41,8 @@ import kotlinx.coroutines.launch
 class LimitAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var watchJob: Job? = null
+    private var refreshJob: Job? = null
+    @Volatile private var launchers: Set<String> = emptySet()
     /** The app in front; null after the screen goes off, so that the next window starts a new watch. */
     @Volatile private var foreground: String? = null
     private lateinit var checker: LimitChecker
@@ -52,6 +58,9 @@ class LimitAccessibilityService : AccessibilityService() {
         power = getSystemService(PowerManager::class.java)
         createChannel(this)
         scope.launch(Dispatchers.Main) { limitChanges().drop(1).collect { recheck() } }
+        launchers = tracker.catalog.launchers()
+        scope.launch(Dispatchers.Main) { broadcasts(Intent.ACTION_USER_PRESENT).collect { onUnlocked() } }
+        ImportWorker.schedule(this, serviceOn = true)
         windDown = WindDownController(this, tracker.settings, scope).also { it.start() }
     }
 
@@ -72,6 +81,24 @@ class LimitAccessibilityService : AccessibilityService() {
         totalWarned = null
         val pkg = foreground ?: return
         if (pkg != packageName) startWatch(pkg)
+    }
+
+    /** Unlocking may land straight on the home screen: update the unlock count, and the day if it has changed. */
+    private fun onUnlocked() {
+        launchers = tracker.catalog.launchers()
+        refreshSoon()
+    }
+
+    /** Updates the widget as it comes into view. The short wait lets Android log the app just left. */
+    private fun refreshSoon() {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
+            delay(REFRESH_DELAY_MS)
+            withContext(NonCancellable) {
+                tracker.importer.importNow()
+                tracker.notifyIfChanged()
+            }
+        }
     }
 
     private fun startWatch(pkg: String) {
@@ -102,6 +129,7 @@ class LimitAccessibilityService : AccessibilityService() {
         }
         foreground = pkg
         startWatch(pkg)
+        if (pkg in launchers) refreshSoon()
     }
 
     private fun isKeyboard(pkg: String): Boolean =
@@ -114,6 +142,11 @@ class LimitAccessibilityService : AccessibilityService() {
     @Volatile private var totalWarned: Pair<Long, Long>? = null
 
     private suspend fun watch(pkg: String) {
+        // Most apps have no limit, and then there is no need to import usage. A new limit restarts this.
+        if (!checker.isLimited(pkg)) {
+            blocked -= pkg
+            return
+        }
         val includeTotal = pkg !in neverPaused
         var warned = false
         while (true) {
@@ -182,12 +215,14 @@ class LimitAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         windDown?.stop()
         scope.cancel()
+        ImportWorker.schedule(this, serviceOn = false)
         super.onDestroy()
     }
 
     companion object {
         internal const val CHANNEL = "limits"
         private const val WARNING_MS = 5 * 60_000L
+        private const val REFRESH_DELAY_MS = 1_000L
         private const val SYSTEM_UI = "com.android.systemui"
 
         /** A safety net only: also how soon a watch notices that the screen went off. */
