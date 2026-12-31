@@ -125,6 +125,9 @@ fun SettingsScreen(modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.height(12.dp))
 
+        TotalLimitCard(tracker, serviceOn = blockingOn)
+        Spacer(Modifier.height(12.dp))
+
         WindDownCard(tracker, serviceOn = blockingOn)
         Spacer(Modifier.height(12.dp))
 

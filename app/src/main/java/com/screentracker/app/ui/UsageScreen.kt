@@ -23,6 +23,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -32,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,7 +45,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.screentracker.data.PolicyEntity
+import com.screentracker.data.PolicyTarget
 import com.screentracker.data.Settings
+import com.screentracker.data.inForce
+import com.screentracker.policy.PolicyRepository
+import com.screentracker.policy.formatLimit
 import com.screentracker.usage.ScreenTracker
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -60,11 +69,16 @@ fun UsageScreen(
     val scope = rememberCoroutineScope()
     val today by tracker.usage.today().collectAsStateWithLifecycle(initialValue = LocalDate.now())
     val day = today.minusDays(dayOffset)
-    val usage by remember(day) { tracker.usage.dayUsage(day) }.collectAsStateWithLifecycle(initialValue = null)
-    val sessions by remember(day) { tracker.usage.sessions(day) }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val week by remember(day) { tracker.usage.week(day) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    // Which apps to show: the ones that count, or the excluded ones on their own.
+    var excluded by rememberSaveable { mutableStateOf(false) }
+    val usage by remember(day, excluded) { tracker.usage.dayUsage(day, excluded) }.collectAsStateWithLifecycle(initialValue = null)
+    val sessions by remember(day, excluded) { tracker.usage.sessions(day, excluded) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val week by remember(day, excluded) { tracker.usage.week(day, excluded) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val dayStartHour by tracker.settings.dayStartHour.collectAsStateWithLifecycle(initialValue = Settings.DEFAULT_DAY_START_HOUR)
     val boundary by tracker.usage.boundary.collectAsStateWithLifecycle(initialValue = null)
+    val policies = remember { PolicyRepository(tracker.db, tracker.settings) }
+    val allPolicies by policies.all.collectAsStateWithLifecycle(initialValue = emptyList())
+    val totalLimit = allPolicies.inForce(PolicyTarget.TOTAL, PolicyEntity.TOTAL_ID, today.toString())?.dailyLimitMinutes
     var refreshing by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
@@ -79,17 +93,41 @@ fun UsageScreen(
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
             item {
                 DayHeader(day, today, onPrevious = { onDayOffset(dayOffset + 1) }, onNext = { onDayOffset(dayOffset - 1) })
-                Text(formatDuration(usage?.totalMs ?: 0), style = MaterialTheme.typography.displayMedium)
-                Text("${usage?.unlocks ?: 0} unlocks", style = MaterialTheme.typography.bodyMedium)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    listOf("Screen time", "Excluded apps").forEachIndexed { i, label ->
+                        SegmentedButton(
+                            selected = excluded == (i == 1),
+                            onClick = { excluded = i == 1 },
+                            shape = SegmentedButtonDefaults.itemShape(i, 2),
+                        ) { Text(label) }
+                    }
+                }
+                val totalMs = usage?.totalMs ?: 0
+                Text(formatDuration(totalMs), style = MaterialTheme.typography.displayMedium)
+                if (excluded) {
+                    Text("In apps left out of your screen time", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Text("${usage?.unlocks ?: 0} unlocks", style = MaterialTheme.typography.bodyMedium)
+                    if (totalLimit != null && day == today) {
+                        val left = totalLimit * 60_000L - totalMs
+                        Text(
+                            "Limit ${formatLimit(totalLimit)} · " + if (left > 0) "${formatDuration(left)} left" else "reached",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("By hour", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            TextButton(onClick = onOpenTimeline) {
-                                Icon(Icons.Filled.Timeline, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Timeline")
+                            // The timeline only covers counted apps.
+                            if (!excluded) {
+                                TextButton(onClick = onOpenTimeline) {
+                                    Icon(Icons.Filled.Timeline, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Timeline")
+                                }
                             }
                         }
                         val start = boundary?.startOf(day) ?: 0L
@@ -106,6 +144,9 @@ fun UsageScreen(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                if (excluded && usage?.apps?.isEmpty() == true) {
+                    Text("No excluded apps were used on this day. Choose which apps to exclude in the Apps tab.", style = MaterialTheme.typography.bodyMedium)
+                }
             }
             items(usage?.apps.orEmpty(), key = { it.packageName }) { row ->
                 AppRow(tracker, row.packageName, row.totalMs, row.opens, usage?.totalMs ?: 1, onClick = { onOpenApp(row.packageName) })

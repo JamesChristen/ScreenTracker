@@ -4,12 +4,12 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -52,11 +52,12 @@ private data class WidgetData(
 
 /**
  * Home screen widget. What it shows is set per widget in [WidgetConfigActivity] (stored in
- * widget_config). Small sizes fall back to just the total.
+ * widget_config). As many of the chosen top apps are listed as fit its size (see [WidgetFit]).
  */
 class TodayWidget : GlanceAppWidget() {
 
-    override val sizeMode = SizeMode.Responsive(setOf(SMALL, MEDIUM, TALL, LARGE))
+    // The real size, so the number of apps can be worked out from it.
+    override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val tracker = ScreenTracker.get(context)
@@ -72,15 +73,22 @@ class TodayWidget : GlanceAppWidget() {
 
         provideContent {
             GlanceTheme {
+                val data by produceState(initial) { updates.collect { value = load(tracker, it) } }
+                val fit = WidgetFit.of(
+                    heightDp = LocalSize.current.height.value,
+                    fontScale = LocalContext.current.resources.configuration.fontScale,
+                    wanted = if (data.config.layout.listsApps) data.top.size else 0,
+                    unlocks = data.config.showUnlocks,
+                    chart = data.config.layout == WidgetLayout.TOP_APPS_WITH_CHART,
+                )
                 Column(
                     modifier = GlanceModifier.fillMaxSize()
                         .background(GlanceTheme.colors.widgetBackground)
                         .cornerRadius(16.dp)
-                        .padding(12.dp)
+                        .padding(if (fit.compact) WidgetFit.COMPACT_PADDING.dp else WidgetFit.PADDING.dp)
                         .let { m -> if (launch != null) m.clickable(actionStartActivity(launch)) else m },
                 ) {
-                    val data by produceState(initial) { updates.collect { value = load(tracker, it) } }
-                    WidgetContent(data)
+                    WidgetContent(data, fit)
                 }
             }
         }
@@ -111,23 +119,18 @@ class TodayWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val SMALL = DpSize(110.dp, 110.dp)
-        private val MEDIUM = DpSize(180.dp, 110.dp)
-        private val TALL = DpSize(180.dp, 180.dp)
-        private val LARGE = DpSize(250.dp, 200.dp)
-
         suspend fun refreshAll(context: Context) = TodayWidget().updateAll(context)
     }
 }
 
 @Composable
-private fun WidgetContent(d: WidgetData) {
-    val size = LocalSize.current
-    val small = size.width < 170.dp || size.height < 100.dp
+private fun WidgetContent(d: WidgetData, fit: WidgetFit) {
     val c = d.config
     val muted = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp)
 
     if (c.layout == WidgetLayout.PINNED_APP && d.pinnedLabel != null) {
+        val size = LocalSize.current
+        val small = size.width < 170.dp || size.height < 100.dp
         Text(d.pinnedLabel, maxLines = 1, style = muted)
         Text(formatDuration(d.pinnedMs), style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 24.sp, fontWeight = FontWeight.Bold))
         if (c.showTotal && !small) Text("of ${formatDuration(d.totalMs)} today", style = muted)
@@ -135,29 +138,40 @@ private fun WidgetContent(d: WidgetData) {
         return
     }
 
-    Text("Today", style = muted)
-    Text(formatDuration(d.totalMs), style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 24.sp, fontWeight = FontWeight.Bold))
-    if (c.showUnlocks) Text("${d.unlocks} unlocks", style = muted)
-    if (small || c.layout == WidgetLayout.TOTAL_ONLY) return
+    if (!fit.compact) Text("Today", style = muted)
+    Text(
+        formatDuration(d.totalMs),
+        maxLines = 1,
+        style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = if (fit.compact) 20.sp else 24.sp, fontWeight = FontWeight.Bold),
+    )
+    if (c.showUnlocks) Text("${d.unlocks} unlocks", maxLines = 1, style = muted)
 
-    if (c.layout == WidgetLayout.TOP_APPS_WITH_CHART && size.height >= 160.dp) {
-        Spacer(GlanceModifier.height(6.dp))
+    if (fit.showChart) {
+        Spacer(GlanceModifier.height(WidgetFit.GAP.dp))
         HourlyBars(d.hourlyMinutes)
     }
-    Spacer(GlanceModifier.height(6.dp))
-    d.top.forEach { (label, ms) ->
-        Row(GlanceModifier.fillMaxWidth()) {
-            Text(label, maxLines = 1, style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp), modifier = GlanceModifier.defaultWeight())
-            Text(formatDuration(ms), style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp))
+    if (fit.rows == 0) return
+    Spacer(GlanceModifier.height(if (fit.compact) WidgetFit.COMPACT_GAP.dp else WidgetFit.GAP.dp))
+    val rowSize = if (fit.compact) 12.sp else 13.sp
+    // In their own column: a Glance Column holds at most 10 children.
+    Column(GlanceModifier.fillMaxWidth()) {
+        d.top.take(fit.rows).forEach { (label, ms) ->
+            Row(GlanceModifier.fillMaxWidth()) {
+                Text(label, maxLines = 1, style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = rowSize), modifier = GlanceModifier.defaultWeight().padding(end = 4.dp))
+                Text(formatDuration(ms), maxLines = 1, style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = rowSize))
+            }
         }
     }
 }
+
+private val WidgetLayout.listsApps: Boolean
+    get() = this == WidgetLayout.TOP_APPS || this == WidgetLayout.TOP_APPS_WITH_CHART
 
 /** 24 thin bars, scaled to the busiest hour. */
 @Composable
 private fun HourlyBars(minutes: FloatArray) {
     val max = (minutes.maxOrNull() ?: 0f).coerceAtLeast(1f)
-    val chartHeight = 32
+    val chartHeight = WidgetFit.CHART
     // A Glance Row holds at most 10 children, so the 24 bars go in four groups of six.
     Row(GlanceModifier.fillMaxWidth().height(chartHeight.dp), verticalAlignment = Alignment.Bottom) {
         (0 until 4).forEach { group ->
