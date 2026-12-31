@@ -58,6 +58,13 @@ and Off today. Like the other limits, a lower limit applies at once and a higher
 It never pauses the phone app, the clock, Settings, the home screen or anything without an app icon,
 though time in counted ones still adds up. An app's own limit still applies while the total is paused.
 
+## Battery use
+
+Usage is copied from Android's own log, which goes back days, so copying less often changes nothing in the
+totals. With the accessibility service on, the app copies and refreshes the widget when you return to the home
+screen or unlock, plus once an hour as a fallback; without it, every 15 minutes. Limits are checked when their
+time is due, and only for apps a limit covers.
+
 ## Wind-down screen
 
 Settings > Wind-down screen sets a time window (it may cross midnight), how much to dim (0-80%) and how
